@@ -10,9 +10,9 @@ import (
 	"github.com/disgoorg/disgo/discord"
 	"github.com/disgoorg/disgo/events"
 	"github.com/disgoorg/snowflake/v2"
-	ollamaApi "github.com/ollama/ollama/api"
 	"github.com/stollenaar/ollamabot/internal/database"
 	"github.com/stollenaar/ollamabot/internal/util"
+	"github.com/stollenaar/ollamabot/internal/util/ollama"
 )
 
 func promptHandler(args discord.SlashCommandInteractionData, event *events.ApplicationCommandInteractionCreate) (components []discord.LayoutComponent) {
@@ -96,32 +96,7 @@ func promptHandler(args discord.SlashCommandInteractionData, event *events.Appli
 			return
 		}
 
-		OllamaClient.Generate(context.TODO(), &ollamaApi.GenerateRequest{
-			Model:  history.ModelName,
-			Prompt: history.Prompt,
-			Stream: new(bool),
-		}, func(gr ollamaApi.GenerateResponse) error {
-			components = []discord.LayoutComponent{
-				discord.TextDisplayComponent{
-					Content: gr.Response,
-				},
-				discord.ActionRowComponent{
-					Components: []discord.InteractiveComponent{
-						discord.ButtonComponent{
-							Style:    discord.ButtonStylePrimary,
-							Label:    "Post Prompt",
-							CustomID: "admin_prompt_page_post",
-						},
-						discord.ButtonComponent{
-							Style:    discord.ButtonStyleDanger,
-							Label:    "Retry Prompt",
-							CustomID: fmt.Sprintf("admin_prompt_page_retry_%d", history.ID),
-						},
-					},
-				},
-			}
-			return nil
-		})
+		components = replayPrompt(history)
 	}
 	return
 }
@@ -158,33 +133,7 @@ func promptButtonHandler(event *events.ComponentInteractionCreate) (components [
 			return
 		}
 
-		OllamaClient.Generate(context.TODO(), &ollamaApi.GenerateRequest{
-			Model:  history.ModelName,
-			Prompt: history.Prompt,
-			Stream: new(bool),
-		}, func(gr ollamaApi.GenerateResponse) error {
-			components = []discord.LayoutComponent{
-				discord.TextDisplayComponent{
-					Content: gr.Response,
-				},
-				discord.ActionRowComponent{
-					Components: []discord.InteractiveComponent{
-						discord.ButtonComponent{
-							Style:    discord.ButtonStylePrimary,
-							Label:    "Post Prompt",
-							CustomID: "admin_prompt_page_post",
-						},
-						discord.ButtonComponent{
-							Style:    discord.ButtonStyleDanger,
-							Label:    "Retry Prompt",
-							CustomID: fmt.Sprintf("admin_prompt_page_retry_%d", id),
-						},
-					},
-				},
-			}
-			return nil
-		})
-		return components
+		return replayPrompt(history)
 	default:
 		return []discord.LayoutComponent{}
 	}
@@ -271,4 +220,35 @@ func promptListHandler(index, max int, event *events.ComponentInteractionCreate)
 	}
 	components = append(components, container)
 	return
+}
+
+// replayPrompt reruns a stored prompt and builds the admin preview with post/retry buttons.
+func replayPrompt(history database.History) []discord.LayoutComponent {
+	reply, err := ollama.Chat(context.TODO(), history.ModelName, []ollama.Message{
+		{Role: ollama.RoleUser, Content: history.Prompt},
+	})
+	if err != nil {
+		slog.Error("Error generating response: ", slog.Any("err", err))
+		reply.Content = fmt.Sprintf("Error generating response: %s", err)
+	}
+
+	return []discord.LayoutComponent{
+		discord.TextDisplayComponent{
+			Content: reply.Content,
+		},
+		discord.ActionRowComponent{
+			Components: []discord.InteractiveComponent{
+				discord.ButtonComponent{
+					Style:    discord.ButtonStylePrimary,
+					Label:    "Post Prompt",
+					CustomID: "admin_prompt_page_post",
+				},
+				discord.ButtonComponent{
+					Style:    discord.ButtonStyleDanger,
+					Label:    "Retry Prompt",
+					CustomID: fmt.Sprintf("admin_prompt_page_retry_%d", history.ID),
+				},
+			},
+		},
+	}
 }

@@ -9,6 +9,7 @@ import (
 	"github.com/disgoorg/disgo/events"
 	"github.com/stollenaar/ollamabot/internal/database"
 	"github.com/stollenaar/ollamabot/internal/util"
+	"github.com/stollenaar/ollamabot/internal/util/ollama"
 )
 
 func modelHandler(args discord.SlashCommandInteractionData, event *events.ApplicationCommandInteractionCreate) (components []discord.LayoutComponent) {
@@ -16,15 +17,16 @@ func modelHandler(args discord.SlashCommandInteractionData, event *events.Applic
 	case "add":
 		model := args.Options["model"].String()
 
-		resp, err := OllamaClient.List(context.TODO())
+		available, err := ollama.ListModels(context.TODO())
 		if err != nil {
 			slog.Error("Error listing models: ", slog.Any("err", err))
+			util.RespondWithError(event, err)
 			return
 		}
-		if !containsModel(model, resp.Models) {
+		if !containsModel(model, available) {
 			components = []discord.LayoutComponent{
 				discord.TextDisplayComponent{
-					Content: fmt.Sprintf("Model %s is not already in Ollama", model),
+					Content: fmt.Sprintf("Model %s is not available on the LLM backend", model),
 				},
 			}
 			util.UpdateInteractionResponse(event, components)

@@ -3,37 +3,27 @@ package promptcommand
 import (
 	"context"
 	"iter"
-	"log"
 	"log/slog"
 	"maps"
 	"slices"
 
 	"github.com/disgoorg/disgo/discord"
 	"github.com/disgoorg/disgo/events"
-	ollamaApi "github.com/ollama/ollama/api"
 	"github.com/stollenaar/ollamabot/internal/database"
 	"github.com/stollenaar/ollamabot/internal/util"
+	"github.com/stollenaar/ollamabot/internal/util/ollama"
 )
 
 var (
 	PromptCmd = PromptCommand{
 		Name:        "prompt",
-		Description: "Prompt command to query ollama",
+		Description: "Prompt command to query the LLM",
 	}
-	OllamaClient *ollamaApi.Client
 )
 
 type PromptCommand struct {
 	Name        string
 	Description string
-}
-
-func init() {
-	client, err := ollamaApi.ClientFromEnvironment()
-	if err != nil {
-		log.Fatal(err)
-	}
-	OllamaClient = client
 }
 
 func (p PromptCommand) Handler(event *events.ApplicationCommandInteractionCreate) {
@@ -124,44 +114,41 @@ func (p PromptCommand) ModalHandler(event *events.ModalSubmitInteractionCreate) 
 		slog.Error("Error saving history: ", slog.Any("err", err))
 	}
 
-	var ollamaContext []int32
+	var history []ollama.Message
 	if submittedData["context"] == "current_context" {
-		ollamaContext = database.GetContext(event.User().ID.String(), submittedData["model"])
+		history = database.GetContext(event.User().ID.String(), submittedData["model"])
 	}
+	history = append(history, ollama.Message{Role: ollama.RoleUser, Content: submittedData["prompt"]})
 
-	OllamaClient.Generate(context.TODO(), &ollamaApi.GenerateRequest{
-		Model:   submittedData["model"],
-		Prompt:  submittedData["prompt"],
-		Stream:  new(bool),
-		Context: util.Int32ToIntSlice(ollamaContext),
-	}, func(gr ollamaApi.GenerateResponse) error {
-		// Getting around the 4096 word limit
-		contents := util.BreakContent(gr.Response, 4096)
-
-		var embeds []discord.Embed
-		for _, content := range contents {
-			embeds = append(embeds, discord.Embed{
-				Description: content,
-			})
-		}
-
-		_, err = event.Client().Rest.UpdateInteractionResponse(event.ApplicationID(), event.Token(), discord.MessageUpdate{
-			Embeds: &embeds,
-		})
-		if err != nil {
-			slog.Error("Error editing the response:", slog.Any("err", err), slog.Any(". With body:", gr.Response))
-		}
-
+	reply, err := ollama.Chat(context.TODO(), submittedData["model"], history)
+	if err != nil {
+		slog.Error("Error generating response:", slog.Any("err", err))
+		reply.Content = "Something went wrong talking to the model."
+	} else {
 		err = database.SetContext(database.UserContext{
 			UserID:    event.User().ID.String(),
 			ModelName: submittedData["model"],
-			Context:   util.IntToInt32Slice(gr.Context),
+			Messages:  ollama.TrimHistory(append(history, reply)),
 		})
 		if err != nil {
 			slog.Error("Error updating context:", slog.Any("err", err))
 		}
-		return err
+	}
+
+	// Getting around the 4096 character embed limit
+	var embeds []discord.Embed
+	for _, content := range util.BreakContent(reply.Content, 4096) {
+		embeds = append(embeds, discord.Embed{
+			Description: content,
+		})
+	}
+
+	_, err = event.Client().Rest.UpdateInteractionResponse(event.ApplicationID(), event.Token(), discord.MessageUpdate{
+		Embeds: &embeds,
 	})
+	if err != nil {
+		slog.Error("Error editing the response:", slog.Any("err", err), slog.String("body", reply.Content))
+	}
 }
 
 func (p PromptCommand) CreateCommandArguments() []discord.ApplicationCommandOption {

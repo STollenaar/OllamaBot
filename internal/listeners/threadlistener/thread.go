@@ -3,27 +3,14 @@ package threadlistener
 import (
 	"context"
 	"database/sql"
-	"log"
 	"log/slog"
 
 	"github.com/disgoorg/disgo/discord"
 	"github.com/disgoorg/disgo/events"
-	ollamaApi "github.com/ollama/ollama/api"
 	"github.com/stollenaar/ollamabot/internal/database"
 	"github.com/stollenaar/ollamabot/internal/util"
+	"github.com/stollenaar/ollamabot/internal/util/ollama"
 )
-
-var (
-	OllamaClient *ollamaApi.Client
-)
-
-func init() {
-	client, err := ollamaApi.ClientFromEnvironment()
-	if err != nil {
-		log.Fatal(err)
-	}
-	OllamaClient = client
-}
 
 func Listener(event *events.GuildMessageCreate) {
 	if event.Message.Author.ID == event.Client().ID() {
@@ -31,41 +18,45 @@ func Listener(event *events.GuildMessageCreate) {
 	}
 
 	thread, err := database.GetThread(event.ChannelID.String())
-
 	if err != nil {
-		if err == sql.ErrNoRows {
-			return
-		} else {
-			slog.Error("Error fetching contexts:", slog.Any("err", err))
+		if err != sql.ErrNoRows {
+			slog.Error("Error fetching thread:", slog.Any("err", err))
 		}
+		return
 	}
 
 	event.Client().Rest.SendTyping(event.ChannelID)
 
-	OllamaClient.Generate(context.TODO(), &ollamaApi.GenerateRequest{
-		Model:   thread.ModelName,
-		System:  thread.Prompt,
-		Prompt:  event.Message.Content,
-		Stream:  new(bool),
-		Context: util.Int32ToIntSlice(thread.Context),
-	}, func(gr ollamaApi.GenerateResponse) error {
-		_, err := event.Client().Rest.CreateMessage(event.ChannelID, discord.MessageCreate{
+	history := append(thread.Messages, ollama.Message{Role: ollama.RoleUser, Content: event.Message.Content})
+
+	var request []ollama.Message
+	if thread.Prompt != "" {
+		request = append(request, ollama.Message{Role: ollama.RoleSystem, Content: thread.Prompt})
+	}
+	request = append(request, history...)
+
+	reply, err := ollama.Chat(context.TODO(), thread.ModelName, request)
+	if err != nil {
+		slog.Error("Error generating response:", slog.Any("err", err))
+		reply.Content = "Something went wrong talking to the model."
+	} else {
+		history = append(history, reply)
+		if err := database.UpdateThreadMessages(thread.ThreadID, ollama.TrimHistory(history)); err != nil {
+			slog.Error("Error updating thread messages:", slog.Any("err", err))
+		}
+	}
+
+	for _, content := range util.BreakContent(reply.Content, 2000) {
+		_, err = event.Client().Rest.CreateMessage(event.ChannelID, discord.MessageCreate{
 			MessageReference: &discord.MessageReference{
 				MessageID: &event.MessageID,
 				ChannelID: &event.ChannelID,
 				GuildID:   &event.GuildID,
 			},
-			Content: gr.Response,
+			Content: content,
 		})
-
 		if err != nil {
-			slog.Error("Error editing the response:", slog.Any("err", err), slog.Any(". With body:", gr.Response))
+			slog.Error("Error sending the response:", slog.Any("err", err), slog.String("body", content))
 		}
-
-		err = database.UpdateThreadContext(thread.ThreadID, util.IntToInt32Slice(gr.Context))
-		if err != nil {
-			slog.Error("Error updating context:", slog.Any("err", err))
-		}
-		return err
-	})
+	}
 }

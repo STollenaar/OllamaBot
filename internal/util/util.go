@@ -104,23 +104,6 @@ func GetSeparator() discord.SeparatorComponent {
 	}
 }
 
-
-func IntToInt32Slice(input []int) []int32 {
-	output := make([]int32, len(input))
-	for i, v := range input {
-		output[i] = int32(v)
-	}
-	return output
-}
-
-func Int32ToIntSlice(input []int32) []int {
-	output := make([]int, len(input))
-	for i, v := range input {
-		output[i] = int(v)
-	}
-	return output
-}
-
 // UpdateInteractionResponse updates the interaction response for application command events.
 func UpdateInteractionResponse(event *events.ApplicationCommandInteractionCreate, components []discord.LayoutComponent) {
 	_, err := event.Client().Rest.UpdateInteractionResponse(event.ApplicationID(), event.Token(), discord.MessageUpdate{

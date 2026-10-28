@@ -54,8 +54,20 @@ resource "kubernetes_deployment_v1" "ollamabot" {
             value = "/discord_tokens/${local.name}"
           }
           env {
-            name  = "OLLAMA_HOST"
-            value = "ollama.ollama.svc.cluster.local:11434"
+            name  = "OLLAMA_AUTH_TYPE"
+            value = "api_key"
+          }
+          env {
+            name  = "OLLAMA_URL"
+            value = "llm.home.spicedelver.me/chat/completions"
+          }
+          env {
+            name  = "OLLAMA_MODEL"
+            value = "qwen3.8-27b"
+          }
+          env {
+            name  = "AWS_OLLAMA_API_KEY"
+            value = "/ollama/ollamabot_api_key"
           }
           env {
             name  = "ADMIN_USER_ID"

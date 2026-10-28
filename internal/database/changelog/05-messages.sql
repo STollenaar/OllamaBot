@@ -1,0 +1,2 @@
+ALTER TABLE contexts ADD COLUMN messages VARCHAR DEFAULT '[]';
+ALTER TABLE threads ADD COLUMN messages VARCHAR DEFAULT '[]';

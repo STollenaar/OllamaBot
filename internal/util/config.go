@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log"
+	"log/slog"
 	"os"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
@@ -25,11 +26,14 @@ type Config struct {
 
 	OLLAMA_URL       string
 	OLLAMA_AUTH_TYPE string
+	OLLAMA_MODEL     string
 
 	AWS_OLLAMA_AUTH_USERNAME string
 	OLLAMA_AUTH_USERNAME     string
 	AWS_OLLAMA_AUTH_PASSWORD string
 	OLLAMA_AUTH_PASSWORD     string
+	OLLAMA_API_KEY           string
+	AWS_OLLAMA_API_KEY       string
 
 	ADMIN_USER_ID string
 }
@@ -57,6 +61,9 @@ func init() {
 		DUCKDB_PATH:              os.Getenv("DUCKDB_PATH"),
 		OLLAMA_URL:               os.Getenv("OLLAMA_URL"),
 		OLLAMA_AUTH_TYPE:         os.Getenv("OLLAMA_AUTH_TYPE"),
+		OLLAMA_MODEL:             os.Getenv("OLLAMA_MODEL"),
+		OLLAMA_API_KEY:           os.Getenv("OLLAMA_API_KEY"),
+		AWS_OLLAMA_API_KEY:       os.Getenv("AWS_OLLAMA_API_KEY"),
 		OLLAMA_AUTH_USERNAME:     os.Getenv("OLLAMA_AUTH_USERNAME"),
 		OLLAMA_AUTH_PASSWORD:     os.Getenv("OLLAMA_AUTH_PASSWORD"),
 		AWS_OLLAMA_AUTH_USERNAME: os.Getenv("AWS_OLLAMA_AUTH_USERNAME"),
@@ -135,6 +142,19 @@ func GetOllamaPassword() (string, error) {
 	}
 
 	return getAWSParameter(ConfigFile.AWS_OLLAMA_AUTH_PASSWORD)
+}
+
+func GetOllamaAPIKey() (string, error) {
+	if ConfigFile.OLLAMA_API_KEY == "" && ConfigFile.AWS_OLLAMA_API_KEY == "" {
+		slog.Error("OLLAMA_API_KEY or AWS_OLLAMA_API_KEY is not set")
+		os.Exit(1)
+	}
+
+	if ConfigFile.OLLAMA_API_KEY != "" {
+		return ConfigFile.OLLAMA_API_KEY, nil
+	}
+
+	return getAWSParameter(ConfigFile.AWS_OLLAMA_API_KEY)
 }
 
 func getAWSParameter(parameterName string) (string, error) {

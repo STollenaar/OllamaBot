@@ -1,14 +1,13 @@
 package admincommand
 
 import (
-	"log"
 	"log/slog"
 	"strings"
 
 	"github.com/disgoorg/disgo/discord"
 	"github.com/disgoorg/disgo/events"
-	ollamaApi "github.com/ollama/ollama/api"
 	"github.com/stollenaar/ollamabot/internal/util"
+	"github.com/stollenaar/ollamabot/internal/util/ollama"
 )
 
 var (
@@ -16,20 +15,11 @@ var (
 		Name:        "admin",
 		Description: "Admin command to manage to ollamabot",
 	}
-	OllamaClient *ollamaApi.Client
 )
 
 type AdminCommand struct {
 	Name        string
 	Description string
-}
-
-func init() {
-	client, err := ollamaApi.ClientFromEnvironment()
-	if err != nil {
-		log.Fatal(err)
-	}
-	OllamaClient = client
 }
 
 func (a AdminCommand) Handler(event *events.ApplicationCommandInteractionCreate) {
@@ -98,22 +88,11 @@ func (a AdminCommand) CreateCommandArguments() []discord.ApplicationCommandOptio
 	return []discord.ApplicationCommandOption{
 		discord.ApplicationCommandOptionSubCommandGroup{
 			Name:        "ollama",
-			Description: "ollama subcommands",
+			Description: "LLM backend subcommands",
 			Options: []discord.ApplicationCommandOptionSubCommand{
 				{
 					Name:        "list",
-					Description: "Lists Current pulled models",
-				},
-				{
-					Name:        "pull",
-					Description: "Downloads a model to use",
-					Options: []discord.ApplicationCommandOption{
-						discord.ApplicationCommandOptionString{
-							Name:        "model",
-							Description: "Model to pull to use",
-							Required:    true,
-						},
-					},
+					Description: "Lists models available on the LLM backend",
 				},
 			},
 		},
@@ -242,9 +221,9 @@ func (a AdminCommand) CreateCommandArguments() []discord.ApplicationCommandOptio
 	}
 }
 
-func containsModel(model string, models []ollamaApi.ListModelResponse) bool {
+func containsModel(model string, models []ollama.Model) bool {
 	for _, m := range models {
-		if model == m.Model {
+		if model == m.ID {
 			return true
 		}
 	}

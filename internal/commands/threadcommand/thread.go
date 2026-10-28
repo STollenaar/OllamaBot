@@ -2,14 +2,12 @@ package threadcommand
 
 import (
 	"iter"
-	"log"
 	"log/slog"
 	"maps"
 	"slices"
 
 	"github.com/disgoorg/disgo/discord"
 	"github.com/disgoorg/disgo/events"
-	ollamaApi "github.com/ollama/ollama/api"
 	"github.com/stollenaar/ollamabot/internal/database"
 	"github.com/stollenaar/ollamabot/internal/util"
 )
@@ -19,20 +17,11 @@ var (
 		Name:        "thread",
 		Description: "spawn a thread for a contained conversation",
 	}
-	OllamaClient *ollamaApi.Client
 )
 
 type ThreadCommand struct {
 	Name        string
 	Description string
-}
-
-func init() {
-	client, err := ollamaApi.ClientFromEnvironment()
-	if err != nil {
-		log.Fatal(err)
-	}
-	OllamaClient = client
 }
 
 func (t ThreadCommand) Handler(event *events.ApplicationCommandInteractionCreate) {

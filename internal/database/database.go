@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"embed"
 	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"log"
 	"log/slog"
@@ -14,6 +15,7 @@ import (
 	"time"
 
 	"github.com/stollenaar/ollamabot/internal/util"
+	"github.com/stollenaar/ollamabot/internal/util/ollama"
 
 	_ "github.com/marcboeker/go-duckdb/v2" // DuckDB Go driver
 )
@@ -69,18 +71,18 @@ type History struct {
 
 // UserContext track the user contexts
 type UserContext struct {
-	UserID    string    `json:"user_id"`
-	Name      string    `json:"name"`
-	ModelName string    `json:"model_name"`
-	Context   []int32   `json:"context"`
-	CreatedAt time.Time `json:"created_at"`
-	UpdatedAt time.Time `json:"updated_at"`
+	UserID    string           `json:"user_id"`
+	Name      string           `json:"name"`
+	ModelName string           `json:"model_name"`
+	Messages  []ollama.Message `json:"messages"`
+	CreatedAt time.Time        `json:"created_at"`
+	UpdatedAt time.Time        `json:"updated_at"`
 }
 
 // Thread records
 type Thread struct {
 	ThreadID  string
-	Context   []int32
+	Messages  []ollama.Message
 	Prompt    string
 	ModelName string
 }
@@ -549,23 +551,18 @@ func GetHistory(id int) (history History, err error) {
 	return History{ID: id, ModelName: model_name, Prompt: prompt}, err
 }
 
-func GetContext(userID, modelName string) []int32 {
+func GetContext(userID, modelName string) []ollama.Message {
 	row := duckdbClient.QueryRow(`
-		SELECT context FROM contexts
+		SELECT messages FROM contexts
 		WHERE user_id = ? AND model_name = ?;
 	`, userID, modelName)
 
-	var raw []interface{}
+	var raw sql.NullString
 	err := row.Scan(&raw)
 	if err != nil && err != sql.ErrNoRows {
 		slog.Error("Error fetching contexts:", slog.Any("err", err))
 	}
-	context := make([]int32, len(raw))
-	for i, v := range raw {
-		context[i] = v.(int32)
-	}
-
-	return context
+	return decodeMessages(raw)
 }
 
 func GetSystemPrompts(userID string) (history []History, err error) {
@@ -604,19 +601,19 @@ func SetContext(userContext UserContext) error {
 
 	now := time.Now()
 	_, err = tx.Exec(`
-		INSERT INTO contexts (user_id, model_name, context, created_at, updated_at)
-		VALUES (?, ?, ?, ?, ?) 
-		ON CONFLICT DO UPDATE SET 
-		context = EXCLUDED.context,
+		INSERT INTO contexts (user_id, model_name, messages, created_at, updated_at)
+		VALUES (?, ?, ?, ?, ?)
+		ON CONFLICT DO UPDATE SET
+		messages = EXCLUDED.messages,
 		updated_at = EXCLUDED.updated_at;
-	`, userContext.UserID, userContext.ModelName, userContext.Context, now, now)
+	`, userContext.UserID, userContext.ModelName, encodeMessages(userContext.Messages), now, now)
 	if err != nil {
 		return err
 	}
 	return tx.Commit()
 }
 
-// AddThread inserts a new thread record with an empty context slice.
+// AddThread inserts a new thread record with an empty message history.
 func AddThread(modelName, systemPrompt, thread_id string) error {
 	tx, err := duckdbClient.Begin()
 	if err != nil {
@@ -625,9 +622,9 @@ func AddThread(modelName, systemPrompt, thread_id string) error {
 	defer tx.Rollback()
 
 	_, err = tx.Exec(`
-		INSERT INTO threads (thread_id, model_name, system_prompt, context)
-		VALUES (?, ?, ?, ?);
-	`, thread_id, modelName, systemPrompt, []int{})
+		INSERT INTO threads (thread_id, model_name, system_prompt, messages)
+		VALUES (?, ?, ?, '[]');
+	`, thread_id, modelName, systemPrompt)
 
 	if err != nil {
 		return err
@@ -637,48 +634,54 @@ func AddThread(modelName, systemPrompt, thread_id string) error {
 
 func GetThread(id string) (Thread, error) {
 	row := duckdbClient.QueryRow(`
-		SELECT * FROM threads
+		SELECT thread_id, model_name, system_prompt, messages FROM threads
 		WHERE thread_id = ?;
 	`, id)
 
-	var thread_id, model_name, system_prompt string
-	var context []interface{}
-	err := row.Scan(&thread_id, &model_name, &system_prompt, &context)
+	var thread_id, model_name, system_prompt sql.NullString
+	var messages sql.NullString
+	err := row.Scan(&thread_id, &model_name, &system_prompt, &messages)
 	if err != nil {
-		if err == sql.ErrNoRows {
-			return Thread{}, err
-		} else {
-			slog.Error("Error fetching contexts:", slog.Any("err", err))
-		}
-	}
-
-	contextSlice := make([]int32, len(context))
-	for i, v := range context {
-		contextSlice[i] = v.(int32)
+		return Thread{}, err
 	}
 
 	return Thread{
-		Context:   contextSlice,
-		ThreadID:  thread_id,
-		Prompt:    system_prompt,
-		ModelName: model_name,
+		Messages:  decodeMessages(messages),
+		ThreadID:  thread_id.String,
+		Prompt:    system_prompt.String,
+		ModelName: model_name.String,
 	}, nil
 }
 
-func UpdateThreadContext(id string, context []int32) error {
-	tx, err := duckdbClient.Begin()
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
-
-	_, err = tx.Exec(`
+func UpdateThreadMessages(id string, messages []ollama.Message) error {
+	_, err := duckdbClient.Exec(`
 		UPDATE threads
-		SET context = ?
+		SET messages = ?
 		WHERE thread_id = ?;
-		`, context, id)
-	if err != nil {
-		return err
+		`, encodeMessages(messages), id)
+	return err
+}
+
+func encodeMessages(messages []ollama.Message) string {
+	if messages == nil {
+		return "[]"
 	}
-	return tx.Commit()
+	data, err := json.Marshal(messages)
+	if err != nil {
+		slog.Error("Error encoding messages:", slog.Any("err", err))
+		return "[]"
+	}
+	return string(data)
+}
+
+func decodeMessages(raw sql.NullString) []ollama.Message {
+	if !raw.Valid || raw.String == "" {
+		return nil
+	}
+	var messages []ollama.Message
+	if err := json.Unmarshal([]byte(raw.String), &messages); err != nil {
+		slog.Error("Error decoding messages:", slog.Any("err", err))
+		return nil
+	}
+	return messages
 }
