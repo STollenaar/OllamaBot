@@ -322,11 +322,25 @@ func AddPlatform(platform Platform) error {
 
 // RemovePlatform remove a platform by id
 func RemovePlatform(id string) error {
-	_, err := duckdbClient.Exec(`
-	DELETE FROM platform_modelss WHERE platform_id = ?;
-	DELETE FROM platforms WHERE id = ?;
-	`, id, id)
-	return err
+	var inUse int
+	err := duckdbClient.QueryRow(`SELECT count(*) FROM transactions WHERE platform_id = ?;`, id).Scan(&inUse)
+	if err != nil {
+		return err
+	}
+	if inUse > 0 {
+		return fmt.Errorf("platform %s is still used by %d transactions", id, inUse)
+	}
+
+	// Separate statements: see RemoveModel.
+	for _, query := range []string{
+		`DELETE FROM platform_models WHERE platform_id = ?;`,
+		`DELETE FROM platforms WHERE id = ?;`,
+	} {
+		if _, err := duckdbClient.Exec(query, id); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // GetPlatformModelCost returns the cost of a model for a specific platform
@@ -472,11 +486,31 @@ func ListModels() (models []string, err error) {
 
 // RemoveModel remove a model by id
 func RemoveModel(name string) error {
-	_, err := duckdbClient.Exec(`
-	DELETE FROM platform_models WHERE model_name = ?;
-	DELETE FROM models WHERE name = ?;
-	`, name, name)
-	return err
+	var inUse int
+	err := duckdbClient.QueryRow(`
+		SELECT (SELECT count(*) FROM history WHERE model_name = ?)
+		     + (SELECT count(*) FROM threads WHERE model_name = ?)
+		     + (SELECT count(*) FROM transactions WHERE model_name = ?);
+	`, name, name, name).Scan(&inUse)
+	if err != nil {
+		return err
+	}
+	if inUse > 0 {
+		return fmt.Errorf("model %s is still used by %d history, thread or transaction records", name, inUse)
+	}
+
+	// Separate statements on purpose: DuckDB rejects deleting a referenced row
+	// in the same transaction as the rows that reference it.
+	for _, query := range []string{
+		`DELETE FROM platform_models WHERE model_name = ?;`,
+		`DELETE FROM contexts WHERE model_name = ?;`,
+		`DELETE FROM models WHERE name = ?;`,
+	} {
+		if _, err := duckdbClient.Exec(query, name); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // GetModel returns the model
